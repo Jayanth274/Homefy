@@ -18,20 +18,20 @@ SPECS = [
          label="Mouth corners raised relative to session baseline"),
     dict(type="mouth_corner_lowering", col="mouth_corner_raise", side="", mode="below_abs", floor=0.03, min_ms=200,
          label="Mouth corners lowered relative to session baseline"),
-    dict(type="eyelid_closure", col="eye_open_r", side="right", mode="below_rel", rel=0.5, min_ms=50,
-         label="Eye opening below half of session baseline"),
-    dict(type="eyelid_closure", col="eye_open_l", side="left", mode="below_rel", rel=0.5, min_ms=50,
-         label="Eye opening below half of session baseline"),
+    dict(type="eyelid_closure", col="right_eye_num", side="right", mode="below_open", rel=0.5, min_ms=50,
+         label="Eye opening below half of its typical open level"),
+    dict(type="eyelid_closure", col="left_eye_num", side="left", mode="below_open", rel=0.5, min_ms=50,
+         label="Eye opening below half of its typical open level"),
     dict(type="eyebrow_raise", col="brow_gap_r", side="right", mode="above_rel", rel=1.15, min_ms=200,
-         label="Brow-to-eyelid distance above session baseline"),
+         label="Brow-to-eye-corner distance above session baseline"),
     dict(type="eyebrow_raise", col="brow_gap_l", side="left", mode="above_rel", rel=1.15, min_ms=200,
-         label="Brow-to-eyelid distance above session baseline"),
+         label="Brow-to-eye-corner distance above session baseline"),
     dict(type="eyebrow_lowering", col="brow_gap_r", side="right", mode="below_rel", rel=0.88, min_ms=200,
-         label="Brow-to-eyelid distance below session baseline"),
+         label="Brow-to-eye-corner distance below session baseline"),
     dict(type="eyebrow_lowering", col="brow_gap_l", side="left", mode="below_rel", rel=0.88, min_ms=200,
-         label="Brow-to-eyelid distance below session baseline"),
+         label="Brow-to-eye-corner distance below session baseline"),
 ]
-MEASURE_COLS = ["mouth_open", "mouth_width", "mouth_corner_raise", "eye_open_r", "eye_open_l",
+MEASURE_COLS = ["mouth_open", "mouth_width", "mouth_corner_raise", "right_eye_num", "left_eye_num",
                 "brow_gap_r", "brow_gap_l"]
 
 
@@ -62,6 +62,21 @@ def runs(active, t, dt, min_ms):
     return [(s, e) for s, e in out if t[e] - t[s] + dt >= min_ms]
 
 
+def eye_state(df, rel=0.5):
+    """Per-frame eye state: 'open', 'closed', or 'unavailable' (not tracked reliably)."""
+    ok = (df["status"] == "ok").to_numpy()
+    res = []
+    for col in ("right_eye_num", "left_eye_num"):
+        v = df[col].to_numpy(float)
+        valid = ok & ~np.isnan(v)
+        if valid.sum() < 30:
+            res.append(pd.Series("unavailable", index=df.index))
+            continue
+        thr = rel * float(np.nanpercentile(v[valid], 75))
+        res.append(pd.Series(np.where(~valid, "unavailable", np.where(v < thr, "closed", "open")), index=df.index))
+    return res[0], res[1]
+
+
 def detect_events(df):
     df = df.reset_index(drop=True)
     t = df["t_ms"].to_numpy(float)
@@ -82,6 +97,10 @@ def detect_events(df):
         m = sp["mode"]
         if m == "above_abs":   thr = b + max(3 * s, sp["floor"]); cond = v > thr
         elif m == "below_abs": thr = b - max(3 * s, sp["floor"]); cond = v < thr
+        elif m == "below_open":
+            b = float(np.nanpercentile(ok_df[col].to_numpy(float), 75))
+            thr = b * sp["rel"]
+            cond = v < thr
         elif m == "above_rel": thr = max(b * sp["rel"], b + 3 * s); cond = v > thr
         else:                  thr = min(b * sp["rel"], b - 3 * s); cond = v < thr
         active = ok & cond & ~np.isnan(v)
@@ -137,14 +156,10 @@ def summarize(df, ev, meta=None):
                 "count": int(len(g)), "total_s": round(float(g["duration_ms"].sum()) / 1000, 2)}
         if secs > 0:
             for side in ("right", "left"):
-                nb = int(((ev["type"] == "eyelid_closure_brief") & (ev["side"] == side)).sum())
+                nb = int(((ev["type"] == "eyelid_closure_brief") & (ev["side"].isin([side, "both"]))).sum())
                 s[f"brief_eyelid_closures_per_min_{side}"] = round(nb / (secs / 60), 1)
     if "reliability_score" in df and df["reliability_score"].notna().any():
         s["mean_reliability_score_ok_frames"] = round(float(ok_df["reliability_score"].mean()), 3) if len(ok_df) else None
-    for side, c in (("right", "eye_open_r"), ("left", "eye_open_l")):
-        bb = baseline(ok_df, c) if c in df else None
-        if bb and bb[0] - 3 * bb[1] <= 0:
-            s["notes"].append(f"Eyelid closure not assessable on the {side}: eye-opening baseline too noisy in this session.")
     if meta:
         s["meta"] = meta
     return s

@@ -26,7 +26,7 @@ CFG = dict(max_abs_yaw=45, max_abs_pitch=35, max_abs_roll=30,
 FIELDS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons",
           "pitch", "yaw", "roll", "iod_px", "brightness", "sharpness",
           "mouth_open", "mouth_width", "mouth_corner_raise",
-          "eye_open_r", "eye_open_l", "brow_gap_r", "brow_gap_l"]
+          "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
 
 
 def head_angles(M):
@@ -52,10 +52,10 @@ def measure(pts, frame_gray, M=None, cfg=CFG):
             # positive = mouth corners higher (smaller y) than the lip centre
             mouth_corner_raise=((pts[LIP_UP][1] + pts[LIP_LOW][1]) / 2
                                 - (pts[MOUTH_R][1] + pts[MOUTH_L][1]) / 2) / iod,
-            eye_open_r=d(LID_UP_R, LID_LOW_R) / iod,
-            eye_open_l=d(LID_UP_L, LID_LOW_L) / iod,
-            brow_gap_r=d(BROW_R, LID_UP_R) / iod,
-            brow_gap_l=d(BROW_L, LID_UP_L) / iod,
+            right_eye_num=d(LID_UP_R, LID_LOW_R) / iod,
+            left_eye_num=d(LID_UP_L, LID_LOW_L) / iod,
+            brow_gap_r=float(np.linalg.norm(pts[BROW_R] - (pts[33] + pts[133]) / 2)) / iod,
+            brow_gap_l=float(np.linalg.norm(pts[BROW_L] - (pts[263] + pts[362]) / 2)) / iod,
         )
     pitch = yaw = roll = None
     if M is not None:

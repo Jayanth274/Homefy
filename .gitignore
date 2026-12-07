@@ -12,3 +12,4 @@ notes.csv
 *.bak*.py
 patch.py
 patch2.py
+_backup/
