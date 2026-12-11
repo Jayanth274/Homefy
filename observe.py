@@ -5,6 +5,7 @@ import subprocess
 import sys
 import json
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from engine import CFG, DRAW, FaceEngine
+from engine import CAM_BACKEND, CFG, DRAW, FaceEngine
 from events import detect_events, eye_state, fmt_ms, summarize
 from features import FEATURES, Temporal, reliability_features
 from reliability_model import load_model
@@ -21,7 +22,32 @@ from ps_export import export_session
 HERE = Path(__file__).resolve().parent
 COLS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons", "reliability_score", "pitch", "yaw", "roll",
         "iod_px", "brightness", "sharpness", "mouth_open", "mouth_width", "mouth_corner_raise",
-        "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
+                "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l", "hand_overlap"]
+
+# plain-language reasons shown in the live view (tracking conditions only, nothing about the person)
+REASON_TEXT = {
+    "no_face": "face not detected", "face_cut_off": "face leaves the frame", "head_turned": "head turned",
+    "head_up_down": "head up or down", "head_tilted": "head tilted", "dark": "low light", "blurry": "blurry",
+        "face_too_small": "face too small", "model_score_low": "landmarks may be inaccurate",
+    "occluded": "face covered by a hand"}
+LIVE_LOW_FPS = 15   # live view shows a low frame rate note below this
+
+
+def tracking_indicator(row):
+    """Live-view tracking state: (label, reason text, BGR colour). Describes tracking only, not the person."""
+    if row.get("status") == "ok":
+        return "TRACKING RELIABLE", "", (0, 140, 0)
+    why = [REASON_TEXT.get(r, r) for r in str(row.get("reasons") or "").split("|") if r]
+    return "TRACKING UNRELIABLE", ", ".join(why), (0, 140, 255)
+
+
+def put_text(img, text, org, scale=0.6, bg=None):
+    """White text; optional filled background box so it stays readable over the video."""
+    font, thick = cv2.FONT_HERSHEY_SIMPLEX, (2 if scale >= 0.7 else 1)
+    if bg is not None:
+        (tw, th), base = cv2.getTextSize(text, font, scale, thick)
+        cv2.rectangle(img, (org[0] - 4, org[1] - th - 4), (org[0] + tw + 4, org[1] + base + 3), bg, -1)
+    cv2.putText(img, text, org, font, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
 
 def main():
@@ -39,7 +65,7 @@ def main():
     model, mmeta = load_model(a.model)
     ok_thr = float(mmeta["ok_threshold"])
     live = a.source == "cam"
-    cap = cv2.VideoCapture(a.cam, cv2.CAP_DSHOW) if live else cv2.VideoCapture(a.source)
+    cap = cv2.VideoCapture(a.cam, CAM_BACKEND) if live else cv2.VideoCapture(a.source)
     if not cap.isOpened():
         raise SystemExit("Could not open " + ("webcam" if live else a.source))
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -47,8 +73,9 @@ def main():
     out = HERE / "sessions" / name
     out.mkdir(parents=True, exist_ok=True)
 
-    eng, tmp, rows, writer, n = FaceEngine(), Temporal(), [], None, 0
+    eng, tmp, rows, writer, n = FaceEngine(hands=True), Temporal(), [], None, 0
     t0 = time.perf_counter()
+    stamps, show_pts = deque(maxlen=15), True
     try:
         while True:
             ok, frame = cap.read()
@@ -76,15 +103,24 @@ def main():
             rows.append({k: (round(v, 4) if isinstance(v, float) else v) for k, v in row.items() if k in COLS})
             n += 1
             if a.show:
-                if pts is not None:
+                if pts is not None and show_pts:
                     for i in DRAW:
                         cv2.circle(frame, (int(pts[i][0]), int(pts[i][1])), 3, (0, 255, 0), -1)
-                col = {"ok": (0, 200, 0), "low_confidence": (0, 200, 255)}.get(row["status"], (0, 0, 255))
-                cv2.putText(frame, f"{row['status']} score {row.get('reliability_score', '-')}", (10, 25),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2)
-                cv2.imshow("observe (q to stop)", frame)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                stamps.append(time.perf_counter())
+                fps_now = (len(stamps) - 1) / (stamps[-1] - stamps[0]) if len(stamps) > 1 and stamps[-1] > stamps[0] else 0.0
+                label, why, col = tracking_indicator(row)
+                cv2.rectangle(frame, (0, 0), (frame.shape[1], 56), col, -1)
+                put_text(frame, label, (10, 24), 0.8)
+                if why:
+                    put_text(frame, why, (10, 47), 0.55)
+                fps_txt = f"{fps_now:.0f} fps" + (" (low frame rate)" if 0 < fps_now < LIVE_LOW_FPS else "")
+                put_text(frame, fps_txt, (10, frame.shape[0] - 12), 0.55, bg=(0, 0, 0))
+                cv2.imshow("observe (q = stop, l = landmark overlay)", frame)
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q"):
                     break
+                if key == ord("l"):
+                    show_pts = not show_pts
     except KeyboardInterrupt:
         print("stopped by user")
     finally:

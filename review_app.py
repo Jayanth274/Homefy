@@ -186,7 +186,7 @@ for r in ev.itertuples():
                   fillcolor="rgba(0,100,255,0.18)", line_width=0, layer="below")
 fig.update_layout(height=380, margin=dict(l=10, r=10, t=10, b=10), xaxis_title="seconds")
 st.plotly_chart(fig)
-st.caption("Grey = low confidence, red = unavailable (not observable, face not detected, tracking failed), "
+st.caption("Grey = low confidence, red = unavailable (occluded, not observable, face not detected, tracking failed), "
            "blue = observation. "
            + ("Head-angle axis names come from the MediaPipe matrix and have not been verified."
               if group.startswith("Head") else ""))

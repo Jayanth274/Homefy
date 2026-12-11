@@ -1,4 +1,4 @@
-﻿import math, time
+﻿import math, sys, time
 import cv2, numpy as np
 import mediapipe as mp
 from mediapipe.tasks import python as mp_python
@@ -25,7 +25,7 @@ def angles(M):
     roll = math.degrees(math.atan2(R[1, 0], R[0, 0]))
     return pitch, yaw, roll
 
-cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+cap = cv2.VideoCapture(0, cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
 if not cap.isOpened():
     raise SystemExit("Webcam did not open")
 

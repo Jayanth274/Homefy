@@ -1,6 +1,6 @@
 ﻿"""Phase 2 engine: webcam / video file -> landmarks -> measurements -> tracking status -> CSV.
 Neutral measurements only. No emotion or clinical labels. No raw frames are saved."""
-import argparse, csv, json, math, time
+import argparse, csv, json, math, sys, time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +10,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 MODEL = HERE / "models" / "face_landmarker.task"
+CAM_BACKEND = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
 
 # MediaPipe FaceMesh indices. Left/right = subject's side per MediaPipe numbering (verify in Phase 5).
 EYE_OUT_R, EYE_OUT_L = 33, 263          # outer eye corners -> inter-ocular distance (scale unit)
@@ -28,6 +29,22 @@ FIELDS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons",
           "mouth_open", "mouth_width", "mouth_corner_raise",
           "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
 
+# Hand covering the face (needs models/hand_landmarker.task; used only when FaceEngine(hands=True))
+HAND_MODEL = HERE / "models" / "hand_landmarker.task"
+OCC_FRAC = 0.50        # a hand with at least this share of its 21 points inside the face box counts as covering the face
+BOX_HOLD_MS = 2000     # when the face is lost, its last known box is still used for this long
+
+
+def hand_overlap(hands, box):
+    """Largest share of one hand's points inside box (x0, y0, x1, y1), in pixels. 0 if no hand or no box."""
+    if not hands or box is None:
+        return 0.0
+    x0, y0, x1, y1 = box
+    best = 0.0
+    for hp in hands:                       # hp: (21, 2) pixel points of one hand
+        inside = (hp[:, 0] >= x0) & (hp[:, 0] <= x1) & (hp[:, 1] >= y0) & (hp[:, 1] <= y1)
+        best = max(best, float(inside.mean()))
+    return best
 
 def head_angles(M):
     """Pitch, yaw, roll in degrees from the 4x4 facial transformation matrix."""
@@ -86,7 +103,7 @@ def measure(pts, frame_gray, M=None, cfg=CFG):
 
 
 class FaceEngine:
-    def __init__(self, model_path=MODEL):
+    def __init__(self, model_path=MODEL, hands=False):
         import mediapipe as mp
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python import vision
@@ -97,6 +114,16 @@ class FaceEngine:
             output_face_blendshapes=False, output_facial_transformation_matrixes=True)
         self.lm = vision.FaceLandmarker.create_from_options(opts)
         self.last_ts = -1
+        # optional hand detector: frames where a hand covers the face are marked "occluded"
+        self.hand, self.box, self.box_ts = None, None, -1
+        if hands:
+            if HAND_MODEL.exists():
+                hopts = vision.HandLandmarkerOptions(
+                    base_options=mp_python.BaseOptions(model_asset_path=str(HAND_MODEL)),
+                    running_mode=vision.RunningMode.VIDEO, num_hands=2)
+                self.hand = vision.HandLandmarker.create_from_options(hopts)
+            else:
+                print(f"note: {HAND_MODEL} not found; hands covering the face will not be detected")
 
     def process(self, frame_bgr, ts_ms):
         ts = max(int(ts_ms), self.last_ts + 1)       # must strictly increase
@@ -106,13 +133,26 @@ class FaceEngine:
         img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB,
                             data=cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
         res = self.lm.detect_for_video(img, ts)
+        hands = []
+        if self.hand is not None:
+            hres = self.hand.detect_for_video(img, ts)
+            hands = [np.array([[p.x * w, p.y * h] for p in hl]) for hl in hres.hand_landmarks]
         row, pts = {"t_ms": ts}, None
         if res.face_landmarks:
             pts = np.array([[p.x * w, p.y * h] for p in res.face_landmarks[0]])
             M = res.facial_transformation_matrixes[0] if res.facial_transformation_matrixes else None
             row.update(measure(pts, cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY), M))
+            self.box, self.box_ts = (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()), ts
+            box = self.box
         else:
             row.update(face=0, status="not_observable", reasons="no_face")
+            box = self.box if ts - self.box_ts <= BOX_HOLD_MS else None
+        if self.hand is not None:
+            ov = hand_overlap(hands, box)
+            row["hand_overlap"] = round(ov, 2)
+            if ov >= OCC_FRAC:
+                rs = [r for r in row["reasons"].split("|") if r and r != "no_face"]
+                row["status"], row["reasons"] = "not_observable", "|".join(["occluded"] + rs)
         row["proc_ms"] = round((time.perf_counter() - t) * 1000, 1)
         return row, pts
 
@@ -126,7 +166,7 @@ def main():
     a = ap.parse_args()
 
     live = a.source == "cam"
-    cap = cv2.VideoCapture(a.cam, cv2.CAP_DSHOW) if live else cv2.VideoCapture(a.source)
+    cap = cv2.VideoCapture(a.cam, CAM_BACKEND) if live else cv2.VideoCapture(a.source)
     if not cap.isOpened():
         raise SystemExit("Could not open " + ("webcam" if live else a.source))
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0

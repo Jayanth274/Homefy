@@ -15,6 +15,7 @@ HIGH, MEDIUM = 0.80, 0.60    # confidence bands (unvalidated defaults)
 TURN_DEG = 30                # a lost face whose last tracked head angle exceeded this is reported as turned away
 STALL_MS = 500               # a longer gap between frames is reported as tracking failed (no frames received)
 UNAVAILABLE_ORDER = [
+    ("occluded", {"occluded"}),
     ("face not detected", {"no_face", "face_cut_off"}),
     ("not observable (face turned away)", {"head_turned", "head_up_down"}),
     ("low confidence", {"dark", "blurry", "face_too_small", "model_score_low"}),
