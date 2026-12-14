@@ -112,8 +112,8 @@ def detect_events(df):
             if typ == "eyelid_closure":
                 typ += "_brief" if dur < 500 else "_sustained"
             note = ""
-            if typ.startswith("eyebrow") and "pitch" in df and np.nanmedian(np.abs(df["pitch"].to_numpy(float)[seg])) > PITCH_NOTE_DEG:
-                note = f"head pitched more than {PITCH_NOTE_DEG} deg; brow measure less reliable"
+            if typ.startswith(("eyebrow", "eyelid")) and "pitch" in df and np.nanmedian(np.abs(df["pitch"].to_numpy(float)[seg])) > PITCH_NOTE_DEG:
+                note = f"head pitched more than {PITCH_NOTE_DEG} deg; eyelid and brow measures less reliable"
             events.append({
                 "type": typ, "side": sp["side"], "description": sp["label"],
                 "start_ms": int(t[a]), "end_ms": int(t[z]), "duration_ms": int(round(dur)),

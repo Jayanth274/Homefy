@@ -103,7 +103,7 @@ def export_session(folder, session_id):
             i += 1
             continue
         j = i
-        while j + 1 < len(cats) and cats[j + 1] == cats[i]:
+        while j + 1 < len(cats) and cats[j + 1] == cats[i] and not stall[j]:
             j += 1
         runs.append((i, j, cats[i]))
         i = j + 1
@@ -120,6 +120,13 @@ def export_session(folder, session_id):
     for i in np.flatnonzero(stall):
         recs.append((t[i] + step, t[i] + gaps[i], "tracking failed (no frames received)", "no_frames"))
     recs.sort(key=lambda x: x[0])
+    merged = []                           # one continuous episode with one label = one interval
+    for rec in recs:
+        if merged and merged[-1][2] == rec[2] and rec[0] - merged[-1][1] <= 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], rec[1]), rec[2], merged[-1][3])
+        else:
+            merged.append(rec)
+    recs = merged
     un = []
     for n, (a, b, cat, raw) in enumerate(recs, start=1):
         un.append({"session_id": session_id, "interval_id": f"U-{n:03d}", "start_time": hms(a),
