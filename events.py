@@ -22,13 +22,13 @@ SPECS = [
          label="Eye opening below half of its typical open level"),
     dict(type="eyelid_closure", col="left_eye_num", side="left", mode="below_open", rel=0.5, min_ms=50,
          label="Eye opening below half of its typical open level"),
-    dict(type="eyebrow_raise", col="brow_gap_r", side="right", mode="above_rel", rel=1.15, min_ms=200,
+    dict(type="eyebrow_raise", col="brow_gap_r", side="right", mode="above_rel", rel=1.15, noise=True, min_ms=200,
          label="Brow-to-eye-corner distance above session baseline"),
-    dict(type="eyebrow_raise", col="brow_gap_l", side="left", mode="above_rel", rel=1.15, min_ms=200,
+    dict(type="eyebrow_raise", col="brow_gap_l", side="left", mode="above_rel", rel=1.15, noise=True, min_ms=200,
          label="Brow-to-eye-corner distance above session baseline"),
-    dict(type="eyebrow_lowering", col="brow_gap_r", side="right", mode="below_rel", rel=0.88, min_ms=200,
+    dict(type="eyebrow_lowering", col="brow_gap_r", side="right", mode="below_rel", rel=0.88, noise=True, min_ms=200,
          label="Brow-to-eye-corner distance below session baseline"),
-    dict(type="eyebrow_lowering", col="brow_gap_l", side="left", mode="below_rel", rel=0.88, min_ms=200,
+    dict(type="eyebrow_lowering", col="brow_gap_l", side="left", mode="below_rel", rel=0.88, noise=True, min_ms=200,
          label="Brow-to-eye-corner distance below session baseline"),
 ]
 MEASURE_COLS = ["mouth_open", "mouth_width", "mouth_corner_raise", "right_eye_num", "left_eye_num",
@@ -47,6 +47,11 @@ def baseline(ok_df, col):
     b = float(np.median(v))
     return b, float(1.4826 * np.median(np.abs(v - b)))
 
+def noise_sd(v):
+    """Measurement noise from frame-to-frame differences, so real movement does not inflate it."""
+    d = np.diff(v)
+    d = d[~np.isnan(d)]
+    return 1.4826 * float(np.median(np.abs(d - np.median(d)))) / np.sqrt(2) if len(d) > 10 else None
 
 def runs(active, t, dt, min_ms):
     idx = np.flatnonzero(active)
@@ -94,6 +99,8 @@ def detect_events(df):
             continue
         b, s = bs
         v = df[col].to_numpy(float)
+        if sp.get("noise"):  
+            s = noise_sd(np.where(ok, v, np.nan)) or s
         m = sp["mode"]
         if m == "above_abs":   thr = b + max(3 * s, sp["floor"]); cond = v > thr
         elif m == "below_abs": thr = b - max(3 * s, sp["floor"]); cond = v < thr

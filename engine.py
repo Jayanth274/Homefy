@@ -16,9 +16,9 @@ CAM_BACKEND = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
 EYE_OUT_R, EYE_OUT_L = 33, 263          # outer eye corners -> inter-ocular distance (scale unit)
 LIP_UP, LIP_LOW, MOUTH_R, MOUTH_L = 13, 14, 61, 291
 LID_UP_R, LID_LOW_R, LID_UP_L, LID_LOW_L = 159, 145, 386, 374
-BROW_R, BROW_L = 105, 334
+BROW_R, BROW_L = (63, 105, 66), (296, 334, 293)  
 DRAW = [EYE_OUT_R, EYE_OUT_L, LIP_UP, LIP_LOW, MOUTH_R, MOUTH_L,
-        LID_UP_R, LID_LOW_R, LID_UP_L, LID_LOW_L, BROW_R, BROW_L, 10, 152]
+        LID_UP_R, LID_LOW_R, LID_UP_L, LID_LOW_L, BROW_R[1], BROW_L[1], 10, 152]
 
 # Placeholder rule thresholds. Phase 3 compares them with a trained classifier.
 CFG = dict(max_abs_yaw=45, max_abs_pitch=35, max_abs_roll=30,
@@ -63,6 +63,8 @@ def measure(pts, frame_gray, M=None, cfg=CFG):
     iod = d(EYE_OUT_R, EYE_OUT_L)
     row = {"face": 1, "iod_px": round(iod, 1)}
     if iod > 1e-6:
+        axis = pts[EYE_OUT_L] - pts[EYE_OUT_R]
+        up = np.array([-axis[1], axis[0]]) / iod       # perpendicular to the eye line, so head roll does not change it
         row.update(
             mouth_open=d(LIP_UP, LIP_LOW) / iod,
             mouth_width=d(MOUTH_R, MOUTH_L) / iod,
@@ -71,8 +73,9 @@ def measure(pts, frame_gray, M=None, cfg=CFG):
                                 - (pts[MOUTH_R][1] + pts[MOUTH_L][1]) / 2) / iod,
             right_eye_num=d(LID_UP_R, LID_LOW_R) / iod,
             left_eye_num=d(LID_UP_L, LID_LOW_L) / iod,
-            brow_gap_r=float(np.linalg.norm(pts[BROW_R] - (pts[33] + pts[133]) / 2)) / iod,
-            brow_gap_l=float(np.linalg.norm(pts[BROW_L] - (pts[263] + pts[362]) / 2)) / iod,
+            # brow height above the eye corners: mean of three brow points, measured along "up"
+            brow_gap_r=float(np.dot((pts[33] + pts[133]) / 2 - pts[list(BROW_R)].mean(0), up)) / iod,
+            brow_gap_l=float(np.dot((pts[263] + pts[362]) / 2 - pts[list(BROW_L)].mean(0), up)) / iod,
         )
     pitch = yaw = roll = None
     if M is not None:
