@@ -15,6 +15,7 @@ import pandas as pd
 
 from engine import CAM_BACKEND, CFG, DRAW, FaceEngine
 from events import detect_events, eye_state, fmt_ms, summarize
+from face_lock import FaceLock
 from features import FEATURES, Temporal, reliability_features
 from reliability_model import load_model
 from ps_export import export_session
@@ -31,6 +32,8 @@ REASON_TEXT = {
         "face_too_small": "face too small", "model_score_low": "landmarks may be inaccurate",
     "occluded": "face covered by a hand"}
 LIVE_LOW_FPS = 15   # live view shows a low frame rate note below this
+LOST_NOTE_MS = 2000  # in click mode, ask for a new click after the face has been missing this long
+WINDOW = "observe (q = stop, l = landmark overlay, click = choose face)"
 
 
 def tracking_indicator(row):
@@ -60,11 +63,16 @@ def main():
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (live)")
     ap.add_argument("--session-id", default=None, help="shared session ID, e.g. S-2026-0142")
     ap.add_argument("--model", default=str(HERE / "models" / "reliability.json"))
+    ap.add_argument("--lock", choices=["auto", "click", "off"], default="auto",
+                    help="auto: follow the largest face found; click: wait until you click on the child in the "
+                         "window (needs --show); off: look for faces in the whole frame, as before")
     a = ap.parse_args()
 
     model, mmeta = load_model(a.model)
     ok_thr = float(mmeta["ok_threshold"])
     live = a.source == "cam"
+    if a.lock == "click" and not a.show:
+        raise SystemExit("--lock click needs --show, because you choose the child by clicking in the window")
     cap = cv2.VideoCapture(a.cam, CAM_BACKEND) if live else cv2.VideoCapture(a.source)
     if not cap.isOpened():
         raise SystemExit("Could not open " + ("webcam" if live else a.source))
@@ -73,7 +81,13 @@ def main():
     out = HERE / "sessions" / name
     out.mkdir(parents=True, exist_ok=True)
 
-    eng, tmp, rows, writer, n = FaceEngine(hands=True), Temporal(), [], None, 0
+    eng = FaceEngine(hands=True) if a.lock == "off" else FaceLock(hands=True, auto=a.lock == "auto")
+    tmp, rows, writer, n = Temporal(), [], None, 0
+    clicks, waiting, lost_since, miss_until = [], a.lock == "click", None, 0.0
+    if a.show:
+        cv2.namedWindow(WINDOW)
+        if a.lock != "off":
+            cv2.setMouseCallback(WINDOW, lambda ev, x, y, fl, p: clicks.append((x, y)) if ev == cv2.EVENT_LBUTTONDOWN else None)
     t0 = time.perf_counter()
     stamps, show_pts = deque(maxlen=15), True
     try:
@@ -81,6 +95,21 @@ def main():
             ok, frame = cap.read()
             if not ok:
                 break
+            while clicks:                      # a click chooses (or changes) the face that is followed
+                if eng.select(frame, *clicks.pop(0)):
+                    if waiting:
+                        waiting, t0 = False, time.perf_counter()   # the session starts at the first click
+                    lost_since = None
+                else:
+                    miss_until = time.perf_counter() + 2
+            if waiting:                        # nothing is recorded until the child has been chosen
+                put_text(frame, "Click on the child's face to start", (10, 30), 0.8, bg=(0, 0, 0))
+                if time.perf_counter() < miss_until:
+                    put_text(frame, "No face found there, click on the face", (10, 62), 0.6, bg=(0, 0, 0))
+                cv2.imshow(WINDOW, frame)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+                continue
             ts = (time.perf_counter() - t0) * 1000 if live else n * 1000.0 / src_fps
             if a.seconds and live and ts > a.seconds * 1000:
                 break
@@ -106,6 +135,9 @@ def main():
                 if pts is not None and show_pts:
                     for i in DRAW:
                         cv2.circle(frame, (int(pts[i][0]), int(pts[i][1])), 3, (0, 255, 0), -1)
+                if pts is not None and a.lock != "off":      # shows which face is being followed
+                    (bx0, by0), (bx1, by1) = pts.min(0).astype(int), pts.max(0).astype(int)
+                    cv2.rectangle(frame, (bx0, by0), (bx1, by1), (255, 200, 0), 1)
                 stamps.append(time.perf_counter())
                 fps_now = (len(stamps) - 1) / (stamps[-1] - stamps[0]) if len(stamps) > 1 and stamps[-1] > stamps[0] else 0.0
                 label, why, col = tracking_indicator(row)
@@ -115,7 +147,14 @@ def main():
                     put_text(frame, why, (10, 47), 0.55)
                 fps_txt = f"{fps_now:.0f} fps" + (" (low frame rate)" if 0 < fps_now < LIVE_LOW_FPS else "")
                 put_text(frame, fps_txt, (10, frame.shape[0] - 12), 0.55, bg=(0, 0, 0))
-                cv2.imshow("observe (q = stop, l = landmark overlay)", frame)
+                if a.lock == "click":
+                    lost_since = (lost_since if lost_since is not None else ts) if pts is None else None
+                    if lost_since is not None and ts - lost_since > LOST_NOTE_MS:
+                        put_text(frame, "Child not found. Click on the child's face to lock on again.",
+                                 (10, frame.shape[0] - 40), 0.6, bg=(0, 0, 0))
+                    if time.perf_counter() < miss_until:
+                        put_text(frame, "No face found there, click on the face", (10, 80), 0.6, bg=(0, 0, 0))
+                cv2.imshow(WINDOW, frame)
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q"):
                     break
@@ -137,7 +176,7 @@ def main():
     ev.to_csv(out / "events.csv", index=False)
     meta = {"source": a.source, "start": datetime.now().isoformat(timespec="seconds"), "source_fps": src_fps,
             "recorded_video": bool(a.record), "reliability_model": mmeta.get("name"),
-            "ok_threshold": ok_thr, "label_threshold": mmeta.get("label_threshold"), "rule_thresholds": CFG}
+            "face_lock": a.lock, "ok_threshold": ok_thr, "label_threshold": mmeta.get("label_threshold"), "rule_thresholds": CFG}
     span = float(df["t_ms"].max() - df["t_ms"].min()) / 1000
     meta["effective_fps"] = round(len(df) / span, 2) if span > 0 else None
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
