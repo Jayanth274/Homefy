@@ -8,8 +8,8 @@ import sys
 import numpy as np
 import pandas as pd
 
-import eval_baseline as eb
-from eval_baseline import HERE, SPLIT
+import eval_landmarks as eb
+from eval_landmarks import HERE, SPLIT
 from face_lock import FaceLock
 from events import baseline, runs
 
@@ -18,9 +18,9 @@ RIGHT, LEFT = (range(17, 22), (36, 39)), (range(22, 27), (45, 42))   # brow poin
 
 
 def load(vid):
-    """Face-lock predictions; made now for any video that eval_lock.py has not covered (the dev videos)."""
+    """Face-lock predictions; made now for any video that eval_facelock.py has not covered (the dev videos)."""
     eb.FaceEngine = FaceLock
-    folder = next((HERE / "data" / "300VW").rglob(vid + "/vid.avi")).parent
+    folder = next((HERE / "data").rglob(vid + "/vid.avi")).parent
     cache = HERE / "data" / "preds" / "facelock"
     cache.mkdir(parents=True, exist_ok=True)
     return eb.predict_video(folder, FRAMES, cache / f"{vid}_{FRAMES}.npz")

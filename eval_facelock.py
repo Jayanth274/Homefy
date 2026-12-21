@@ -4,7 +4,7 @@ import sys
 
 import numpy as np
 
-import eval_baseline as eb
+import eval_landmarks as eb
 from face_lock import FaceLock
 
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 900
@@ -15,7 +15,7 @@ def main():
     old = eb.HERE / "data" / "preds" / "mediapipe"
     new = eb.HERE / "data" / "preds" / "facelock"
     new.mkdir(parents=True, exist_ok=True)
-    folders = {v.parent.name: v.parent for v in (eb.HERE / "data" / "300VW").rglob("vid.avi")}
+    folders = {v.parent.name: v.parent for v in (eb.HERE / "data").rglob("vid.avi")}
     test = json.loads(eb.SPLIT.read_text())["test"]
     before, after = [], []
     for k, vid in enumerate(test, 1):

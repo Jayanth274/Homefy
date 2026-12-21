@@ -1,4 +1,4 @@
-"""Landmark baseline on 300VW: accuracy (NME, PCK, OKS), stability (jitter, blinks), filters,
+"""Landmark baseline: accuracy (NME, PCK, OKS), stability (jitter, blinks), filters,
 latency and memory. Predictions are cached so every filter is scored on identical frames."""
 import argparse
 import json
@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from engine import FaceEngine
-from extract_300vw import read_pts
+from make_training_data import read_pts
 
 HERE = Path(__file__).resolve().parent
 SPLIT = HERE / "models" / "eval_split.json"
@@ -183,7 +183,7 @@ def show(name, r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=str(HERE / "data" / "300VW"))
+    ap.add_argument("--root", default=str(HERE / "data"))
     ap.add_argument("--frames", type=int, default=900, help="consecutive frames per video")
     ap.add_argument("--dev", type=int, default=10, help="videos used only to choose filter settings")
     ap.add_argument("--test", type=int, default=30, help="videos used for reported numbers")
@@ -215,7 +215,7 @@ def main():
                     cv2.putText(view, str(i), (q[0] + 3, q[1] - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.35, colour, 1)
         (HERE / "data").mkdir(exist_ok=True)
         cv2.imwrite(str(HERE / "data" / "map_check.jpg"), view)
-        print("saved data/map_check.jpg  (green = 300VW, red = MediaPipe)")
+        print("saved data/map_check.jpg  (green = annotated, red = MediaPipe)")
         return
 
     split = load_split(folders, a.dev, a.test)

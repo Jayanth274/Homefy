@@ -1,4 +1,4 @@
-﻿"""Phase 3a: run the engine over 300VW videos and compare MediaPipe landmarks with the dataset's
+﻿"""Phase 3a: run the engine over annotated videos and compare MediaPipe landmarks with the
 ground-truth 68 points. Output: one CSV per video in data/feats/ (safe to stop and re-run)."""
 import argparse, time
 from pathlib import Path
@@ -55,7 +55,7 @@ def process_video(vid, stride):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=str(HERE / "data" / "300VW"))
+    ap.add_argument("--root", default=str(HERE / "data"))
     ap.add_argument("--out", default=str(HERE / "data" / "feats"))
     ap.add_argument("--stride", type=int, default=2, help="record every Nth frame")
     ap.add_argument("--limit", type=int, default=0, help="only the first N videos (quick test)")

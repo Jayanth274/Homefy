@@ -9,29 +9,26 @@ import numpy as np
 import pandas as pd
 
 GAP_MS = 150          # active runs separated by less than this are merged
+PARTIAL_DEPTH = 0.20   # an eyelid closure whose opening only fell to more than this share of the typical level is labelled partial
 PITCH_NOTE_DEG = 15   # brow measures are distorted when the head is pitched more than this
 
 SPECS = [
-    dict(type="mouth_opening", col="mouth_open", side="", mode="above_abs", floor=0.06, min_ms=200,
+    dict(type="mouth_opening", col="mouth_open", side="", mode="above_abs", floor=0.09, k=2, min_ms=200,
          label="Mouth opening above session baseline"),
-    dict(type="mouth_corner_raise", col="mouth_corner_raise", side="", mode="above_abs", floor=0.03, min_ms=200,
-         label="Mouth corners raised relative to session baseline"),
-    dict(type="mouth_corner_lowering", col="mouth_corner_raise", side="", mode="below_abs", floor=0.03, min_ms=200,
-         label="Mouth corners lowered relative to session baseline"),
     dict(type="eyelid_closure", col="right_eye_num", side="right", mode="below_open", rel=0.5, min_ms=50,
          label="Eye opening below half of its typical open level"),
     dict(type="eyelid_closure", col="left_eye_num", side="left", mode="below_open", rel=0.5, min_ms=50,
          label="Eye opening below half of its typical open level"),
     dict(type="eyebrow_raise", col="brow_gap_r", side="right", mode="above_rel", rel=1.15, noise=True, min_ms=200,
-         label="Brow-to-eye-corner distance above session baseline"),
+         label="Brow height above the eye corners, above session baseline"),
     dict(type="eyebrow_raise", col="brow_gap_l", side="left", mode="above_rel", rel=1.15, noise=True, min_ms=200,
-         label="Brow-to-eye-corner distance above session baseline"),
+         label="Brow height above the eye corners, above session baseline"),
     dict(type="eyebrow_lowering", col="brow_gap_r", side="right", mode="below_rel", rel=0.88, noise=True, min_ms=200,
-         label="Brow-to-eye-corner distance below session baseline"),
+         label="Brow height above the eye corners, below session baseline"),
     dict(type="eyebrow_lowering", col="brow_gap_l", side="left", mode="below_rel", rel=0.88, noise=True, min_ms=200,
-         label="Brow-to-eye-corner distance below session baseline"),
+         label="Brow height above the eye corners, below session baseline"),
 ]
-MEASURE_COLS = ["mouth_open", "mouth_width", "mouth_corner_raise", "right_eye_num", "left_eye_num",
+MEASURE_COLS = ["mouth_open", "mouth_width", "right_eye_num", "left_eye_num",
                 "brow_gap_r", "brow_gap_l"]
 
 
@@ -47,11 +44,13 @@ def baseline(ok_df, col):
     b = float(np.median(v))
     return b, float(1.4826 * np.median(np.abs(v - b)))
 
+
 def noise_sd(v):
     """Measurement noise from frame-to-frame differences, so real movement does not inflate it."""
     d = np.diff(v)
     d = d[~np.isnan(d)]
     return 1.4826 * float(np.median(np.abs(d - np.median(d)))) / np.sqrt(2) if len(d) > 10 else None
+
 
 def runs(active, t, dt, min_ms):
     idx = np.flatnonzero(active)
@@ -99,11 +98,11 @@ def detect_events(df):
             continue
         b, s = bs
         v = df[col].to_numpy(float)
-        if sp.get("noise"):  
+        if sp.get("noise"):      # brow events: guard against measurement noise, not against the child's own movement
             s = noise_sd(np.where(ok, v, np.nan)) or s
         m = sp["mode"]
-        if m == "above_abs":   thr = b + max(3 * s, sp["floor"]); cond = v > thr
-        elif m == "below_abs": thr = b - max(3 * s, sp["floor"]); cond = v < thr
+        if m == "above_abs":   thr = b + max(sp.get("k", 3) * s, sp["floor"]); cond = v > thr
+        elif m == "below_abs": thr = b - max(sp.get("k", 3) * s, sp["floor"]); cond = v < thr
         elif m == "below_open":
             b = float(np.nanpercentile(ok_df[col].to_numpy(float), 75))
             thr = b * sp["rel"]
@@ -121,6 +120,9 @@ def detect_events(df):
             note = ""
             if typ.startswith(("eyebrow", "eyelid")) and "pitch" in df and np.nanmedian(np.abs(df["pitch"].to_numpy(float)[seg])) > PITCH_NOTE_DEG:
                 note = f"head pitched more than {PITCH_NOTE_DEG} deg; eyelid and brow measures less reliable"
+            if typ.startswith("eyelid_closure") and v[k] / b > PARTIAL_DEPTH:
+                msg = f"partial closure: opening fell to {v[k] / b:.0%} of the session's typical level; a downward glance can look like this"
+                note = f"{note}; {msg}" if note else msg
             events.append({
                 "type": typ, "side": sp["side"], "description": sp["label"],
                 "start_ms": int(t[a]), "end_ms": int(t[z]), "duration_ms": int(round(dur)),
@@ -129,10 +131,6 @@ def detect_events(df):
                 "change": round(float(v[k] - b), 4),
                 "confidence": round(float(df["reliability_score"].iloc[seg].mean()), 3) if has_score else "",
                 "note": note})
-    mo = [(e["start_ms"], e["end_ms"]) for e in events if e["type"] == "mouth_opening"]
-    for e in events:
-        if e["type"].startswith("mouth_corner") and any(e["start_ms"] <= z + GAP_MS and e["end_ms"] >= a - GAP_MS for a, z in mo):
-            e["note"] = "occurs during mouth opening; corner measure may be less reliable while the jaw is open"
     cols = ["type", "side", "description", "start_ms", "end_ms", "duration_ms", "start_frame", "peak_frame",
             "peak_ms", "baseline", "peak_value", "change", "confidence", "note"]
     ev = pd.DataFrame(events, columns=cols)
@@ -174,7 +172,7 @@ def summarize(df, ev, meta=None):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    d = pd.read_csv(folder / "frames.csv")
+    d = pd.read_csv(folder / "frames.csv", index_col=False)
     e = detect_events(d)
     e.to_csv(folder / "events.csv", index=False)
     sm = summarize(d, e)

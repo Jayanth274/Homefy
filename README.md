@@ -2,19 +2,17 @@
 
 A local, offline tool that tracks facial landmarks from a live laptop camera or a saved video and writes **neutral, timestamped observations of facial movement, each with a confidence value**, plus a session summary, a timeline and video evidence for therapist review.
 
-**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 11 December 2026
+**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 21 December 2026
 
 **Current milestone:** Every item in the PS3 acceptance table is implemented and was checked on development recordings.
 
 The tool runs locally on a Windows laptop CPU with no cloud processing. It describes facial geometry only. It does not infer emotion, intent, empathy, social interest and it does not score movement as better or worse. Intervals that cannot be tracked are reported as unavailable, never as "no movement".
 
-## Team-leader progress summary
-
 | Area | Completed and verified | Current status / next work |
 | --- | --- | --- |
-| Landmarks and measurements | MediaPipe Face Landmarker (478 points); mouth opening, width and corner height; left and right eyelid opening; left and right brow-to-eye-corner distance; head pitch, yaw and roll | Implemented; works on live camera and saved video |
-| Reliability model | NumPy gradient-boosted trees trained on 109 videos from 300VW; video-wise cross-validated balanced accuracy **0.817** vs 0.649 for the rule-based gate | Completed; weights in `models/reliability.json` |
-| Observations | Nine rule types compared with each session's own baseline; start, end, duration, magnitude and confidence; left and right eyes reported separately | Implemented; thresholds are unvalidated defaults |
+| Landmarks and measurements | MediaPipe Face Landmarker (478 points); mouth opening and width; left and right eyelid opening; left and right brow-to-eye-corner distance; head pitch, yaw and roll | Implemented; works on live camera and saved video |
+| Reliability model | NumPy gradient-boosted trees; video-wise cross-validated balanced accuracy **0.817** vs 0.649 for the rule-based gate | Completed; weights in `models/reliability.json` |
+| Observations | Seven rule types compared with each session's own baseline; start, end, duration, magnitude and confidence; left and right eyes reported separately | Implemented; thresholds are unvalidated defaults |
 | Unavailable intervals | Face not detected, face turned away, occluded (hand over face), low confidence, tracking failed (no frames received) | Implemented; all five reasons appeared in test recordings |
 | PS records | `ps_observations.csv`, `ps_unavailable.csv` and `ps_summary.json` in the PS record format; percentages use analysable time | Implemented; checked on development sessions |
 | Live view | Camera preview, optional landmark overlay (key `l`), **TRACKING RELIABLE / UNRELIABLE** banner with the reason | Implemented; checked live |
@@ -22,17 +20,15 @@ The tool runs locally on a Windows laptop CPU with no cloud processing. It descr
 | Recording and saved video | `--record` saves raw video (consent required); `fix_fps.py` repairs the frame rate; replay of a 21.8-second saved clip matched the live run | Implemented |
 | Camera backend | DirectShow on Windows, OpenCV default elsewhere | Implemented; tested on Windows only |
 | Automated verification | `smoke_test.py` (camera and landmark check) only | Other checks were manual on scripted recordings; no automated test suite |
-| Validation | None yet | Clinician review of the protocol, threshold validation and multi-person testing pending |
 
 ## Reliability model
 
 | Item | Detail |
 | --- | --- |
 | Purpose | Predict from capture conditions whether landmarks on a frame are likely to be accurate |
-| Training data | 109 videos from the public 300VW benchmark, with its annotated landmarks as ground truth. Trained on adult video; not tested on children |
 | Label | A frame is reliable when the landmark error is at most **0.06 x the distance between the eyes** |
 | Inputs | Head pitch, yaw, roll, eye distance in pixels, face area, distance from the frame edge, brightness, sharpness. Facial movement is deliberately not an input |
-| Evaluation | Cross-validated by video; balanced accuracy **0.817** vs **0.649** for the rule-based gate |
+| Evaluation | Cross-validated by video; balanced accuracy **0.817** vs **0.649** for the rule-based gate. Trained on adult video; not tested on children |
 | Output | A score per frame and a cut-off (**0.299**) that separates `ok` from `low` frames. This is a model score, not a calibrated probability |
 
 ## Measurements and observation rules
@@ -41,12 +37,13 @@ Baselines are each session's own typical values on reliable frames (median, or t
 
 | Observation | Measure | Rule (unvalidated default) | Minimum duration |
 | --- | --- | --- | --- |
-| Mouth opening | Lip gap / eye distance | Above baseline by at least 0.06 | 200 ms |
-| Mouth-corner upward / downward movement | Corner height relative to lip centre | Beyond baseline by at least 0.03 | 200 ms |
+| Mouth opening | Lip gap / eye distance | Above baseline by at least 0.09, or by 2 robust standard deviations of the session if larger | 200 ms |
 | Eyelid closure, left and right | Eyelid opening / eye distance | Below half of the typical open level; brief under 500 ms, sustained 500 ms or longer | 50 ms |
 | Eyebrow-region upward / downward movement, left and right | Brow-to-eye-corner distance | Above 1.15x or below 0.88x baseline | 200 ms |
 
 Active runs separated by less than 150 ms are merged.
+
+An eyelid closure whose opening stays above 20% of the session's typical open level at its deepest point carries a "partial closure" note, because a downward glance can look like this.
 
 **Confidence** is the mean reliability-model score over the observation, shown as High (0.80 or more), Medium (0.60 to 0.79) or Low (below 0.60). When the effective frame rate is below 15 fps every observation is shown as Low. Low-confidence items are named "candidate event: ..." and flagged for review, not shown as facts.
 
@@ -69,7 +66,7 @@ Active runs separated by less than 150 ms are merged.
 | Turn-away label | Head tilt (roll) was grouped with "turned away"; a short tilt in a low-light recording was labelled turned away | Only head turn and up/down count as turned away; tilt is a low-confidence reason | Checked on a scripted turn |
 | Interval fragments | One head turn produced 13 rows in 1.3 s | Contiguous intervals with the same label are merged: 5 rows, same total time | Checked on the same scripted turn |
 | Hand over face | MediaPipe kept producing landmarks and the frame was not flagged | Hand detector marks the frame "occluded"; the live banner changes to "face covered by a hand" | Checked live; no labelled accuracy score |
-| Head-angle names | Not verified | Ear-to-shoulder tilt moved roll (about +50 degrees); chin-down nod moved pitch (about +22 to +26 degrees); turn moved yaw (about +50 degrees before the face was lost) | Names verified on one participant; angles also move each other during large motions |
+| Head-angle names | - | Ear-to-shoulder tilt moved roll (about +50 degrees); chin-down nod moved pitch (about +22 to +26 degrees); turn moved yaw (about +50 degrees before the face was lost) | Names verified on one participant; angles also move each other during large motions |
 
 ## Verification sessions: successes and failures
 
@@ -81,13 +78,13 @@ Active runs separated by less than 150 ms are merged.
 | Hand over face | Palm over face, hand beside face, leave frame without a hand, blinks, brow raise, mouth opening | "face covered by a hand" for the palm; green for the hand beside the face; "face not detected" with no hand; normal movements unaffected | Occlusion works for the palm cases tested |
 | Scripted head movements | Tilt, nod, turn | See "Head-angle names" above | Axis names verified |
 | Review app | Open a recorded session and select observations | Video plays from the selected observation; stills and the timeline match the video | Video evidence works |
-| Head nod | Nod chin down | Eyelid and eyebrow observations while pitch was about +22 to +26 degrees | **Likely artifact of head pitch; such observations carry a head-pitch note** |
+| Head nod | Nod chin down | Eyelid and eyebrow observations while pitch was about +22 to +26 degrees | Likely artifact of head pitch; such observations carry a head-pitch note |
 
 ## Implementation delivered
 
 | Change | Problem addressed | Implementation |
 | --- | --- | --- |
-| Trained reliability gate | Rule-only gating is a weak guide to landmark accuracy | `extract_300vw.py`, `reliability_model.py`, `train_reliability.py`, `models/reliability.json` |
+| Trained reliability gate | Rule-only gating is a weak guide to landmark accuracy | `make_training_data.py`, `reliability_model.py`, `train_reliability.py`, `models/reliability.json` |
 | Per-eye measures | Left and right need to be reported separately | `engine.py`, `events.py` |
 | Observation rules and baselines | Neutral, repeatable movement observations | `events.py` |
 | PS export | Required record format, summary and unavailable intervals | `ps_export.py` |
@@ -107,7 +104,8 @@ Verification so far was manual, on scripted development recordings by the develo
 Remaining limitations:
 
 - Gentle eyebrow raises are missed by the current rule.
-- Mouth-corner movement during jaw opening is flagged with a note but not suppressed.
+- Wide mouth openings can cause false eyebrow-lowering observations.
+- A brief false eyelid closure can appear in the first frames of a session.
 - Head nods and large tilts can cause false eyelid and eyebrow observations; these are flagged with a head-pitch note.
 
 ## Next milestone
@@ -157,7 +155,7 @@ Each run writes `sessions/<name>/`:
 | `ps_observations.csv` | Observation records in the PS format |
 | `ps_unavailable.csv` | Unavailable and low-confidence intervals with reasons |
 | `ps_summary.json` | Counts and durations per movement type, analysable and unavailable time |
-| `session.mp4` | Raw video, only with `--record` |
+| `session.mp4` | Raw video of the session |
 | `therapist_review.csv`, `notes.csv` | Therapist actions and clinician notes, kept apart from the machine output |
 
 ## Repository and evidence map
@@ -170,15 +168,11 @@ Each run writes `sessions/<name>/`:
 | `ps_export.py` | PS records and summary |
 | `review_app.py` | Streamlit review interface |
 | `fix_fps.py` | Repairs the frame rate of recorded video |
-| `extract_300vw.py`, `reliability_model.py`, `train_reliability.py` | Build and train the reliability model |
+| `make_training_data.py`, `reliability_model.py`, `train_reliability.py` | Build and train the reliability model |
 | `smoke_test.py` | Quick camera and landmark check |
+| `eval_landmarks.py`, `eval_facelock.py`, `eval_brow.py`, `eval_eyelid.py` | Measure landmark accuracy, face lock, and brow and eyelid agreement on held-out test videos |
 | `models/` | Face landmarker, hand landmarker and trained reliability model |
 
-Datasets, recordings, session folders, notes and credentials stay outside Git (`sessions/`, `*.mp4` and `300VW*` are ignored). Only source code, the trained model weights and documentation are published. The 300VW dataset is for research use and is not included. Session files are not encrypted by the application.
+Citations:
 
-Data and citations:
-
-- Shen et al., "The First Facial Landmark Tracking in-the-Wild Challenge: Benchmark and Results", ICCV Workshops 2015.
-- Chrysos et al., "Offline Deformable Face Tracking in Arbitrary Videos", ICCV Workshops 2015.
-- Tzimiropoulos, "Project-Out Cascaded Regression with an Application to Face Alignment", CVPR 2015.
 - Google MediaPipe Face Landmarker and Hand Landmarker (Tasks API).

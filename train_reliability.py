@@ -1,5 +1,5 @@
 """Phase 3b: train a classifier that predicts whether MediaPipe's landmarks on a frame are reliable.
-Label: reliable = landmark error (vs 300VW ground truth, divided by eye distance) <= --thr.
+Label: reliable = landmark error (vs annotated ground truth, divided by eye distance) <= --thr.
 Cross-validation splits by VIDEO, so no clip is in both train and test. NumPy only."""
 import argparse
 import time

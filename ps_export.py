@@ -48,10 +48,6 @@ def category(reasons):
 def describe(typ, side):
     if typ == "mouth_opening":
         return "mouth", "mouth opening"
-    if typ == "mouth_corner_raise":
-        return "mouth", "mouth-corner upward movement"
-    if typ == "mouth_corner_lowering":
-        return "mouth", "mouth-corner downward movement"
     if typ.startswith("eyelid_closure"):
         return f"{side} eye", f"{side} eyelid closure ({typ.split('_')[-1]})"
     if typ == "eyebrow_raise":

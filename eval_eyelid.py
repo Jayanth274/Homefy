@@ -7,9 +7,9 @@ import sys
 import cv2
 import numpy as np
 
-from eval_baseline import HERE, SPLIT
+from eval_landmarks import HERE, SPLIT
 from events import runs
-from extract_300vw import read_pts
+from make_training_data import read_pts
 from face_lock import FaceLock
 
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 900
@@ -22,7 +22,7 @@ VARIANTS = ["tool: one pair (159/145)", "two outer pairs", "three pairs", "three
 
 
 def load(vid):
-    folder = next((HERE / "data" / "300VW").rglob(vid + "/vid.avi")).parent
+    folder = next((HERE / "data").rglob(vid + "/vid.avi")).parent
     cache = HERE / "data" / "preds" / "eyes"
     cache.mkdir(parents=True, exist_ok=True)
     cache = cache / f"{vid}_{FRAMES}.npz"

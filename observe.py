@@ -22,7 +22,7 @@ from ps_export import export_session
 
 HERE = Path(__file__).resolve().parent
 COLS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons", "reliability_score", "pitch", "yaw", "roll",
-        "iod_px", "brightness", "sharpness", "mouth_open", "mouth_width", "mouth_corner_raise",
+        "iod_px", "brightness", "sharpness", "mouth_open", "mouth_width",
                 "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l", "hand_overlap"]
 
 # plain-language reasons shown in the live view (tracking conditions only, nothing about the person)
@@ -59,7 +59,8 @@ def main():
     ap.add_argument("--cam", type=int, default=0)
     ap.add_argument("--out", default=None, help="session name (folder inside sessions/)")
     ap.add_argument("--show", action="store_true", help="live window (q to quit)")
-    ap.add_argument("--record", action="store_true", help="also save the raw video to the session folder (consent required)")
+    ap.add_argument("--record", action="store_true", help="save the raw video to the session folder (on by default for live)")
+    ap.add_argument("--no-record", action="store_true", help="do not save the raw video (live sessions record by default)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (live)")
     ap.add_argument("--session-id", default=None, help="shared session ID, e.g. S-2026-0142")
     ap.add_argument("--model", default=str(HERE / "models" / "reliability.json"))
@@ -67,6 +68,7 @@ def main():
                     help="auto: follow the largest face found; click: wait until you click on the child in the "
                          "window (needs --show); off: look for faces in the whole frame, as before")
     a = ap.parse_args()
+    a.record = (a.record or a.source == "cam") and not a.no_record   # live sessions record by default
 
     model, mmeta = load_model(a.model)
     ok_thr = float(mmeta["ok_threshold"])

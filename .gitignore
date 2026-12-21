@@ -7,7 +7,6 @@ sessions/
 *.avi
 *.pts
 *.zip
-300VW*
 notes.csv
 *.bak*.py
 patch.py

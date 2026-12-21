@@ -1,4 +1,4 @@
-"""Features the reliability classifier sees. Shared by training (extract_300vw.py) and the live app."""
+"""Features the reliability classifier sees. Shared by training (make_training_data.py) and the live app."""
 import numpy as np
 
 # MediaPipe anchor landmarks (eye corners, mouth corners, nose tip, chin, nose bridge)

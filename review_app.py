@@ -150,7 +150,7 @@ if len(ev):
 st.subheader("Timeline")
 group = st.radio("Show", ["Measurements (units of eye-to-eye distance)", "Head angles (degrees)"], horizontal=True)
 if group.startswith("Measurements"):
-    cols = [x for x in ["mouth_open", "mouth_corner_raise", "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
+    cols = [x for x in ["mouth_open", "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
             if x in frames]
     default = [x for x in ["mouth_open", "right_eye_num", "brow_gap_r"] if x in cols]
 else:

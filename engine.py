@@ -26,13 +26,14 @@ CFG = dict(max_abs_yaw=45, max_abs_pitch=35, max_abs_roll=30,
 
 FIELDS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons",
           "pitch", "yaw", "roll", "iod_px", "brightness", "sharpness",
-          "mouth_open", "mouth_width", "mouth_corner_raise",
+          "mouth_open", "mouth_width",
           "right_eye_num", "left_eye_num", "brow_gap_r", "brow_gap_l"]
 
 # Hand covering the face (needs models/hand_landmarker.task; used only when FaceEngine(hands=True))
 HAND_MODEL = HERE / "models" / "hand_landmarker.task"
 OCC_FRAC = 0.50        # a hand with at least this share of its 21 points inside the face box counts as covering the face
 BOX_HOLD_MS = 2000     # when the face is lost, its last known box is still used for this long
+BLENDSHAPES = False    # evaluation scripts switch this on to read MediaPipe's eye blink scores
 
 
 def hand_overlap(hands, box):
@@ -68,9 +69,6 @@ def measure(pts, frame_gray, M=None, cfg=CFG):
         row.update(
             mouth_open=d(LIP_UP, LIP_LOW) / iod,
             mouth_width=d(MOUTH_R, MOUTH_L) / iod,
-            # positive = mouth corners higher (smaller y) than the lip centre
-            mouth_corner_raise=((pts[LIP_UP][1] + pts[LIP_LOW][1]) / 2
-                                - (pts[MOUTH_R][1] + pts[MOUTH_L][1]) / 2) / iod,
             right_eye_num=d(LID_UP_R, LID_LOW_R) / iod,
             left_eye_num=d(LID_UP_L, LID_LOW_L) / iod,
             # brow height above the eye corners: mean of three brow points, measured along "up"
@@ -114,7 +112,7 @@ class FaceEngine:
         opts = vision.FaceLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
             running_mode=vision.RunningMode.VIDEO, num_faces=1,
-            output_face_blendshapes=False, output_facial_transformation_matrixes=True)
+            output_face_blendshapes=BLENDSHAPES, output_facial_transformation_matrixes=True)
         self.lm = vision.FaceLandmarker.create_from_options(opts)
         self.last_ts = -1
         # optional hand detector: frames where a hand covers the face are marked "occluded"
@@ -145,6 +143,10 @@ class FaceEngine:
             pts = np.array([[p.x * w, p.y * h] for p in res.face_landmarks[0]])
             M = res.facial_transformation_matrixes[0] if res.facial_transformation_matrixes else None
             row.update(measure(pts, cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY), M))
+            if res.face_blendshapes:
+                bs = {c.category_name: c.score for c in res.face_blendshapes[0]}
+                for k in ("eyeBlinkLeft", "eyeBlinkRight", "eyeSquintLeft", "eyeSquintRight", "eyeLookDownLeft", "eyeLookDownRight"):
+                    row[k] = bs.get(k, np.nan)
             self.box, self.box_ts = (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()), ts
             box = self.box
         else:
