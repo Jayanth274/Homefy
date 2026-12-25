@@ -2,15 +2,18 @@
 
 A local, offline tool that tracks facial landmarks from a live laptop camera or a saved video and writes **neutral, timestamped observations of facial movement, each with a confidence value**, plus a session summary, a timeline and video evidence for therapist review.
 
-**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 21 December 2026
+**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 25 December 2026
 
 **Current milestone:** Every item in the PS3 acceptance table is implemented and was checked on development recordings.
 
 The tool runs locally on a Windows laptop CPU with no cloud processing. It describes facial geometry only. It does not infer emotion, intent, empathy, social interest and it does not score movement as better or worse. Intervals that cannot be tracked are reported as unavailable, never as "no movement".
 
+Sessions also record **gaze direction** (which way the eyes point relative to the camera image), as geometry only; see "Gaze direction" below.
+
 | Area | Completed and verified | Current status / next work |
 | --- | --- | --- |
 | Landmarks and measurements | MediaPipe Face Landmarker (478 points); mouth opening and width; left and right eyelid opening; left and right brow-to-eye-corner distance; head pitch, yaw and roll | Implemented; works on live camera and saved video |
+| Gaze direction | Face landmarks to a small neural network that estimates eye yaw and pitch; centre set by a steady look at the camera lens; direction intervals written next to the facial records and in the PS files | Implemented; on by default; spot-checked on one adult, no accuracy score; research use only (see licence note) |
 | Reliability model | NumPy gradient-boosted trees; video-wise cross-validated balanced accuracy **0.817** vs 0.649 for the rule-based gate | Completed; weights in `models/reliability.json` |
 | Observations | Seven rule types compared with each session's own baseline; start, end, duration, magnitude and confidence; left and right eyes reported separately | Implemented; thresholds are unvalidated defaults |
 | Unavailable intervals | Face not detected, face turned away, occluded (hand over face), low confidence, tracking failed (no frames received) | Implemented; all five reasons appeared in test recordings |
@@ -30,6 +33,20 @@ The tool runs locally on a Windows laptop CPU with no cloud processing. It descr
 | Inputs | Head pitch, yaw, roll, eye distance in pixels, face area, distance from the frame edge, brightness, sharpness. Facial movement is deliberately not an input |
 | Evaluation | Cross-validated by video; balanced accuracy **0.817** vs **0.649** for the rule-based gate. Trained on adult video; not tested on children |
 | Output | A score per frame and a cut-off (**0.299**) that separates `ok` from `low` frames. This is a model score, not a calibrated probability |
+
+## Gaze direction
+
+| Item | Detail |
+| --- | --- |
+| Purpose | Report which way the eyes point (towards camera, image left, image right, up, down) as timed intervals. Nothing is inferred about attention, interest, emotion or intent |
+| Method | The same face landmarks feed a ResNet18 gaze model that returns eye yaw and pitch. The model and the `gaze/` code come from the Eye-Gaze project by Kaif (see Citations); `gaze_track.py` connects them to this tool |
+| Centre | The person looks at the camera lens; a steady look of 3 s sets the session centre. If no steady look happens within 20 s of readable time, angles are used relative to the camera and the session says so |
+| Direction | More than 10 degrees from the centre in yaw or pitch gives a direction; otherwise "towards camera". Left and right are sides of the unmirrored video image, so the person's own left appears as "image right" |
+| Smoothing | The middle of the last few readings is used; a blink and the 0.25 s after it are not read; a 0.4 s or shorter gap between two intervals of the same direction is merged |
+| Unavailable | No face, head turned beyond 40 degrees yaw or 35 pitch, eyelids closing or too narrow, low tracking. These are reported as unavailable, never as "looked away" |
+| Evidence | Three spot checks on one adult (right, left and up matched what the person did on screen). The source project reports about 7.4 degrees mean angle error on its own test set. No accuracy figure for this tool |
+| Frame rate | Gaze adds no measurable delay; the frame rate is set by the camera |
+| Limits | Trained on adult video; not tested on children. "Down" is weak because lowered eyelids often make the eyes unreadable. The model was trained on data licensed for non-commercial research only, so the gaze weights are for research use; they are not stored in this repository |
 
 ## Measurements and observation rules
 
@@ -107,6 +124,8 @@ Remaining limitations:
 - Wide mouth openings can cause false eyebrow-lowering observations.
 - A brief false eyelid closure can appear in the first frames of a session.
 - Head nods and large tilts can cause false eyelid and eyebrow observations; these are flagged with a head-pitch note.
+- Gaze direction was checked only by spot checks on one adult; very short intervals can still flicker, and looking down is often unavailable.
+- Gaze weights are for non-commercial research use only and must be copied into `models/` separately.
 
 ## Next milestone
 
@@ -123,7 +142,15 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-If PowerShell blocks `Activate.ps1`, do not activate; call `.\.venv\Scripts\python.exe` directly. The face landmarker, hand landmarker and reliability model are included in `models/`, so the tool runs offline once packages are installed.
+Gaze direction is on by default and needs two extra things that are not in `requirements.txt`: the CPU build of PyTorch, and the gaze model file.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+Copy `mpii_resnet18.pt` (from the Eye-Gaze project) into `models/`. Its SHA-256 should be `97bd6ae6c1d66521a140f4798f56379bdd1fa5c93a3d2b3ced8c6087fa52dd19`. Add `--no-gaze` to `observe.py` to run without gaze.
+
+If PowerShell blocks `Activate.ps1`, do not activate; call `.\.venv\Scripts\python.exe` directly. The face landmarker, hand landmarker and reliability model are included in `models/`, so the tool runs offline once packages are installed (the gaze model file is added separately, as above).
 
 ```powershell
 # Camera and landmark check
@@ -151,10 +178,11 @@ Each run writes `sessions/<name>/`:
 | --- | --- |
 | `frames.csv` | Per-frame measurements, status, reasons and reliability score |
 | `events.csv` | Observations with timing, baseline, peak, change, confidence and notes |
+| `gaze_intervals.csv`, `gaze_summary.json` | Gaze direction intervals (start, end, direction, status, confidence, reason) and a summary with the centre status |
 | `summary.json`, `meta.json` | Status shares, event counts and caveats; source, model and thresholds |
-| `ps_observations.csv` | Observation records in the PS format |
-| `ps_unavailable.csv` | Unavailable and low-confidence intervals with reasons |
-| `ps_summary.json` | Counts and durations per movement type, analysable and unavailable time |
+| `ps_observations.csv` | Observation records in the PS format; gaze intervals follow as `G-xxx` rows |
+| `ps_unavailable.csv` | Unavailable and low-confidence intervals with reasons; gaze gaps follow as `UG-xxx` rows |
+| `ps_summary.json` | Counts and durations per movement type, analysable and unavailable time, and a `gaze` block |
 | `session.mp4` | Raw video of the session |
 | `therapist_review.csv`, `notes.csv` | Therapist actions and clinician notes, kept apart from the machine output |
 
@@ -165,6 +193,7 @@ Each run writes `sessions/<name>/`:
 | `observe.py` | Runs a session on a camera or video, with the live view |
 | `engine.py`, `features.py` | Landmark engine, measurements, hand-over-face detection, reliability features |
 | `events.py` | Observation rules and session summary |
+| `gaze_track.py`, `gaze/` | Gaze direction: connects the gaze model to the tool; `gaze/` is the model code from the Eye-Gaze project (see Citations) |
 | `ps_export.py` | PS records and summary |
 | `review_app.py` | Streamlit review interface |
 | `fix_fps.py` | Repairs the frame rate of recorded video |
@@ -176,3 +205,4 @@ Each run writes `sessions/<name>/`:
 Citations:
 
 - Google MediaPipe Face Landmarker and Hand Landmarker (Tasks API).
+- Eye-Gaze project by Kaif (github.com/mohammadkaif-28/Eye-Gaze-Attention-Observation, commit d2c05a2): gaze model code in `gaze/` and the ResNet18 weights.

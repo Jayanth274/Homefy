@@ -1,6 +1,7 @@
 """Write the Problem Statement 3 record files for one session folder.
 Usage: python ps_export.py <session_name> [--session-id S-2026-0142]
-Writes ps_observations.csv, ps_unavailable.csv and ps_summary.json next to frames.csv."""
+Writes ps_observations.csv, ps_unavailable.csv and ps_summary.json next to frames.csv.
+If the session has gaze files, gaze intervals are added to the same three files (ids G-xxx and UG-xxx)."""
 import argparse
 import json
 from collections import Counter
@@ -55,6 +56,73 @@ def describe(typ, side):
     return f"{side} eyebrow", f"{side} eyebrow-region downward movement"
 
 
+def gaze_records(folder, session_id, fr, meta, low_fps):
+    """Gaze rows in the same format as the facial ones. Returns (observations, unavailable, summary);
+    summary is None when the session has no gaze files (older sessions or --no-gaze)."""
+    path = folder / "gaze_intervals.csv"
+    gm = meta.get("gaze")
+    if not path.exists() or not gm:
+        return [], [], None
+    iv = pd.read_csv(path)
+    c = gm.get("centre_yaw_pitch_deg")
+    t = fr["t_ms"].to_numpy(float)
+    have = c is not None and "gaze_yaw" in fr and "gaze_pitch" in fr
+    gy = fr["gaze_yaw"].to_numpy(float) if have else None
+    gp = fr["gaze_pitch"].to_numpy(float) if have else None
+    obs, un, dur_by, un_by = [], [], {}, {}
+    for r in iv.itertuples(index=False):
+        a, b = float(r.start_ms), float(r.end_ms)
+        if r.status == "valid":
+            conf = float(r.confidence) if pd.notna(r.confidence) else float("nan")
+            lvl = "Low" if (np.isnan(conf) or low_fps) else band(conf)
+            what = "gaze towards camera" if r.direction == "towards camera" else (f"gaze directed {r.direction}" if r.direction in ("up", "down") else f"gaze directed to {r.direction}")
+            mag = "n/a"
+            if have:
+                m = (t >= a) & (t < b) & np.isfinite(gy) & np.isfinite(gp)
+                if m.any():
+                    mag = round(float(np.median(np.hypot(gy[m] - c[0], gp[m] - c[1]))), 1)
+            obs.append({
+                "session_id": session_id, "event_id": f"G-{len(obs) + 1:03d}", "facial_region": "eyes",
+                "movement_description": f"{what} detected" if lvl != "Low" else f"candidate event: {what} detected",
+                "start_time": hms(a), "end_time": hms(b), "duration": round((b - a) / 1000, 2),
+                "magnitude": mag, "confidence": ("n/a" if np.isnan(conf) else f"{conf:.2f}") + f" ({lvl})",
+                "tracking_status": "valid" if lvl != "Low" else "low confidence"})
+            d = dur_by.setdefault(str(r.direction), [0, 0.0])
+            d[0] += 1
+            d[1] += (b - a) / 1000
+        else:
+            raw = str(r.reason)
+            if r.status == "low confidence":
+                why = "gaze low confidence"
+            elif raw.startswith("gaze centre calibration"):
+                why = "gaze centre calibration (not scored)"
+            else:
+                why = "gaze not observable"
+            un.append({"session_id": session_id, "interval_id": f"UG-{len(un) + 1:03d}", "start_time": hms(a),
+                       "end_time": hms(b), "duration": round((b - a) / 1000, 2),
+                       "tracking_status": "low confidence" if r.status == "low confidence" else "unavailable",
+                       "reason": why, "detail": raw})
+            un_by[raw] = round(un_by.get(raw, 0.0) + (b - a) / 1000, 2)
+    valid_s = sum(v[1] for v in dur_by.values())
+    summary = {
+        "centre_calibration": gm.get("centre_calibration"),
+        "direction_threshold_deg": gm.get("threshold_deg"),
+        "valid_gaze_s": round(valid_s, 2),
+        "unavailable_or_low_confidence_s": round(sum(un_by.values()), 2),
+        "unavailable_or_low_confidence_by_reason_s": un_by,
+        "directions": {k: {"count": v[0], "total_duration_s": round(v[1], 2),
+                           "percent_of_valid_gaze_time": round(100 * v[1] / valid_s, 1) if valid_s > 0 else None}
+                       for k, v in dur_by.items()},
+        "notes": [
+            "Gaze direction is the model's estimate of where the eyes point, relative to this session's own centre.",
+            "left and right are sides of the unmirrored video image (the person's own left appears as image right).",
+            "Gaze magnitude is the median angle in degrees away from the session centre.",
+            "No attention, interest, emotion or intent is inferred. Unavailable gaze is not 'looked away'.",
+            "Research use only (the gaze model's training data licence is non-commercial); adult data, not tested on children.",
+        ]}
+    return obs, un, summary
+
+
 def export_session(folder, session_id):
     folder = Path(folder)
     fr = pd.read_csv(folder / "frames.csv")
@@ -87,7 +155,8 @@ def export_session(folder, session_id):
             "tracking_status": "valid" if lvl != "Low" else "low confidence",
             "_what": what, "_start": float(r.start_ms), "_low": lvl == "Low"})
     obs_df = pd.DataFrame(obs)
-    (obs_df[OBS_COLS] if len(obs_df) else pd.DataFrame(columns=OBS_COLS)).to_csv(
+    g_obs, g_un, g_sum = gaze_records(folder, session_id, fr, meta, low_fps)
+    pd.DataFrame([{k: o[k] for k in OBS_COLS} for o in obs] + g_obs, columns=OBS_COLS).to_csv(
         folder / "ps_observations.csv", index=False)
 
     # ---- unavailable intervals
@@ -129,7 +198,7 @@ def export_session(folder, session_id):
                    "end_time": hms(b), "duration": round((b - a) / 1000, 2),
                    "tracking_status": "low confidence" if cat == "low confidence" else "unavailable",
                    "reason": cat, "detail": raw})
-    pd.DataFrame(un, columns=UN_COLS).to_csv(folder / "ps_unavailable.csv", index=False)
+    pd.DataFrame(un + g_un, columns=UN_COLS).to_csv(folder / "ps_unavailable.csv", index=False)
 
     # ---- session summary (percentages use analysable time as the denominator)
     total_s = float(t[-1] - t[0] + step) / 1000
@@ -164,8 +233,11 @@ def export_session(folder, session_id):
             "Intervals where tracking is unreliable are unavailable or low confidence; they are not 'no movement'.",
             "Confidence bands are default cut-offs and are not validated. Candidate events are for review.",
         ]}
+    if g_sum is not None:
+        summary["gaze"] = g_sum
     (folder / "ps_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"PS records: {len(obs)} observations, {len(un)} unavailable intervals -> {folder}")
+    gz_txt = f" + gaze: {len(g_obs)} observations, {len(g_un)} unavailable intervals" if g_sum is not None else ""
+    print(f"PS records: {len(obs)} observations, {len(un)} unavailable intervals{gz_txt} -> {folder}")
     return summary
 
 

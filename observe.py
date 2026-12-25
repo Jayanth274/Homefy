@@ -1,5 +1,6 @@
 ﻿"""Phase 4a: one command for a whole session (live camera or video file).
-Writes sessions/<name>/frames.csv, events.csv, summary.json, meta.json (and session.mp4 with --record)."""
+Writes sessions/<name>/frames.csv, events.csv, summary.json, meta.json (and session.mp4 with --record).
+Gaze (where the eyes point) is on by default and also writes gaze_intervals.csv and gaze_summary.json; use --no-gaze to turn it off."""
 import argparse
 import subprocess
 import sys
@@ -67,11 +68,28 @@ def main():
     ap.add_argument("--lock", choices=["auto", "click", "off"], default="auto",
                     help="auto: follow the largest face found; click: wait until you click on the child in the "
                          "window (needs --show); off: look for faces in the whole frame, as before")
+    ap.add_argument("--gaze", action=argparse.BooleanOptionalAction, default=True,
+                    help="record where the eyes point (on by default; --no-gaze turns it off)")
+    ap.add_argument("--gaze-model", default=str(HERE / "models" / "mpii_resnet18.pt"))
+    ap.add_argument("--gaze-calib", type=float, default=3.0,
+                    help="seconds of steady looking at the camera lens that set the centre (0 = skip)")
+    ap.add_argument("--gaze-every", type=int, default=1, help="read gaze on every Nth frame (2 = faster, holds the last reading)")
+    ap.add_argument("--gaze-threads", type=int, default=0, help="CPU threads for the gaze model (0 = torch default)")
+    ap.add_argument("--gaze-threshold", type=float, default=10.0,
+                    help="degrees away from the centre that count as a direction")
     a = ap.parse_args()
     a.record = (a.record or a.source == "cam") and not a.no_record   # live sessions record by default
 
     model, mmeta = load_model(a.model)
     ok_thr = float(mmeta["ok_threshold"])
+    gz, cols, gz_last = None, COLS, {}
+    if a.gaze:
+        try:
+            from gaze_track import GazeTrack, GAZE_COLS
+            gz = GazeTrack(a.gaze_model, a.gaze_calib, a.gaze_threshold, a.gaze_threads)
+        except (ImportError, OSError, ValueError) as e:
+            raise SystemExit(f"Gaze could not start: {e}")
+        cols = COLS + GAZE_COLS
     live = a.source == "cam"
     if a.lock == "click" and not a.show:
         raise SystemExit("--lock click needs --show, because you choose the child by clicking in the window")
@@ -131,7 +149,11 @@ def main():
                 low = score < ok_thr
                 row["status"] = "low_confidence" if (low or row["status"] == "low_confidence") else "ok"
                 row["reasons"] = "|".join([r for r in (row["reasons"], "model_score_low" if low else "") if r])
-            rows.append({k: (round(v, 4) if isinstance(v, float) else v) for k, v in row.items() if k in COLS})
+            if gz is not None:
+                if n % max(a.gaze_every, 1) == 0:
+                    gz_last = gz.update(frame, pts, row)
+                row.update(gz_last)
+            rows.append({k: (round(v, 4) if isinstance(v, float) else v) for k, v in row.items() if k in cols})
             n += 1
             if a.show:
                 if pts is not None and show_pts:
@@ -149,6 +171,11 @@ def main():
                     put_text(frame, why, (10, 47), 0.55)
                 fps_txt = f"{fps_now:.0f} fps" + (" (low frame rate)" if 0 < fps_now < LIVE_LOW_FPS else "")
                 put_text(frame, fps_txt, (10, frame.shape[0] - 12), 0.55, bg=(0, 0, 0))
+                if gz is not None:
+                    g, clk = row.get("gaze_dir", ""), row.get("gaze_clock")
+                    msg = "gaze: look at the camera lens" if g == "calibrating" else f"gaze: {g}"
+                    put_text(frame, msg + (f"   {clk:.0f} s" if clk is not None else ""),
+                             (frame.shape[1] - 300, 76), 0.55, bg=(0, 0, 0))
                 if a.lock == "click":
                     lost_since = (lost_since if lost_since is not None else ts) if pts is None else None
                     if lost_since is not None and ts - lost_since > LOST_NOTE_MS:
@@ -171,7 +198,7 @@ def main():
     if not rows:
         raise SystemExit("no frames processed")
 
-    df = pd.DataFrame(rows).reindex(columns=COLS)
+    df = pd.DataFrame(rows).reindex(columns=cols)
     df["eye_state_r"], df["eye_state_l"] = eye_state(df)
     df.to_csv(out / "frames.csv", index=False)
     ev = detect_events(df)
@@ -181,6 +208,8 @@ def main():
             "face_lock": a.lock, "ok_threshold": ok_thr, "label_threshold": mmeta.get("label_threshold"), "rule_thresholds": CFG}
     span = float(df["t_ms"].max() - df["t_ms"].min()) / 1000
     meta["effective_fps"] = round(len(df) / span, 2) if span > 0 else None
+    if gz is not None:
+        meta["gaze"] = gz.meta()
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     sm = summarize(df, ev, meta)
     LOW_FPS = 15  # below this, short events are weak evidence (unvalidated default)
@@ -200,6 +229,9 @@ def main():
         print(f"  {fmt_ms(e.start_ms)}-{fmt_ms(e.end_ms)}  {e['type']} {e.side}  change {e.change:+.3f}  conf {e.confidence}")
     if len(ev) > 15:
         print(f"  ... {len(ev) - 15} more in events.csv")
+    if gz is not None:
+        for line in gz.finish(out):
+            print(line)
 
 
 if __name__ == "__main__":

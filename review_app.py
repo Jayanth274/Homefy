@@ -50,6 +50,8 @@ meta = read_json(folder / "meta.json")
 ps_sum = read_json(folder / "ps_summary.json")
 obs = read_csv(folder / "ps_observations.csv")
 unav = read_csv(folder / "ps_unavailable.csv")
+gaze = read_csv(folder / "gaze_intervals.csv")          # only present for sessions recorded with --gaze
+gaze_sum = read_json(folder / "gaze_summary.json")
 
 def playable_copy(src):
     """Browser-playable (VP8 .webm) copy of the recorded video: same frames, same fps."""
@@ -190,6 +192,44 @@ st.caption("Grey = low confidence, red = unavailable (occluded, not observable, 
            "blue = observation. "
            + ("Head-angle axis names come from the MediaPipe matrix and have not been verified."
               if group.startswith("Head") else ""))
+
+# ---------- gaze direction (only for sessions recorded with --gaze) ----------
+if gaze is not None and len(gaze):
+    st.subheader("Gaze direction")
+    gstate = str(meta.get("gaze", {}).get("centre_calibration", "unknown"))
+    if gstate.startswith("camera-relative"):
+        st.info("The gaze centre could not be set (no steady look at the camera lens), so directions are given "
+                "relative to the camera axis and are less reliable.")
+    elif not gstate.startswith(("ok", "skipped")):
+        st.warning(f"The gaze centre was not set ({gstate}), so no gaze direction could be read in this session.")
+    order = ["image left", "image right", "up", "down", "towards camera", "unavailable"]
+    colors = {"image left": "#1f77b4", "image right": "#ff7f0e", "up": "#2ca02c", "down": "#9467bd",
+              "towards camera": "#17becf", "unavailable": "rgba(150,150,150,0.45)"}
+    gfig = go.Figure()
+    for d in order:
+        g = gaze[gaze["direction"] == d]
+        if len(g):
+            gfig.add_trace(go.Bar(x=g["duration_s"], base=g["start_ms"] / 1000, y=[d] * len(g), orientation="h",
+                                  marker_color=colors[d], showlegend=False, customdata=g[["start_ms"]].to_numpy() / 1000,
+                                  hovertemplate="%{y}: from %{customdata[0]:.1f} s, lasting %{x:.2f} s<extra></extra>"))
+    gfig.update_yaxes(categoryorder="array", categoryarray=order[::-1])
+    gfig.update_layout(height=260, margin=dict(l=10, r=10, t=10, b=10), xaxis_title="seconds", bargap=0.25,
+                       xaxis_range=[float(t.min()), float(t.max())])
+    st.plotly_chart(gfig)
+    gd = gaze_sum.get("directions", {})
+    if gd:
+        st.dataframe(pd.DataFrame([{"direction": k, "seconds": round(v["seconds"], 1),
+                                    "% of readable gaze time": round(v["percent"], 1)} for k, v in gd.items()]),
+                     hide_index=True)
+    st.caption("Direction is the model's estimate of where the eyes point, named by the side of the video picture "
+               "(image left = the person's own right). It says nothing about attention, interest or intent. "
+               "Unavailable means gaze could not be read (eyes closed or very narrow, face turned, poor tracking, "
+               "or the centre-setting period), not that the person looked away. The centre is set from a steady look "
+               "at the camera lens at the start. Trained on adult data, not tested on children.")
+    with st.expander("Gaze intervals"):
+        gt = gaze.copy()
+        gt["start"], gt["end"] = gt["start_ms"].map(fmt_ms), gt["end_ms"].map(fmt_ms)
+        st.dataframe(gt[["start", "end", "duration_s", "direction", "confidence", "reason"]], hide_index=True)
 
 # ---------- unavailable intervals ----------
 if unav is not None:
