@@ -50,8 +50,33 @@ meta = read_json(folder / "meta.json")
 ps_sum = read_json(folder / "ps_summary.json")
 obs = read_csv(folder / "ps_observations.csv")
 unav = read_csv(folder / "ps_unavailable.csv")
+if unav is not None:      # gaze gaps (UG- rows) are shown under Gaze direction, not in the face timeline or table
+    unav = unav[~unav["interval_id"].astype(str).str.startswith("UG-")].reset_index(drop=True)
 gaze = read_csv(folder / "gaze_intervals.csv")          # only present for sessions recorded with --gaze
 gaze_sum = read_json(folder / "gaze_summary.json")
+
+def interval_frames(a_ms, b_ms):
+    """Show the video frames at the start, middle and end of one interval (found by frame number)."""
+    vid = folder / "session.mp4"
+    if not vid.exists() and meta.get("source") not in (None, "cam") and Path(meta["source"]).exists():
+        vid = Path(meta["source"])
+    if not vid.exists():
+        st.info("No video was saved for this session, so there is no frame to show.")
+        return
+    picks = []
+    for label, ms in (("start", a_ms), ("middle", (a_ms + b_ms) / 2), ("end", max(a_ms, b_ms - 1))):
+        i = (frames["t_ms"] - ms).abs().idxmin()
+        picks.append((label, int(frames.loc[i, "frame"]), float(frames.loc[i, "t_ms"])))
+    cap = cv2.VideoCapture(str(vid))
+    for col, (label, n, t_ms) in zip(st.columns(3), picks):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, n)
+        ok, img = cap.read()
+        if ok:
+            col.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), caption=f"{label}: frame {n}, {t_ms / 1000:.2f} s")
+        else:
+            col.warning(f"Could not read frame {n}.")
+    cap.release()
+
 
 def playable_copy(src):
     """Browser-playable (VP8 .webm) copy of the recorded video: same frames, same fps."""
@@ -88,7 +113,7 @@ if ps_sum:
     c[3].metric("Unavailable", f"{ps_sum.get('unavailable_s', 0):.1f} s")
     c[4].metric("Effective fps", f"{ps_sum.get('effective_fps') or 0:.1f}")
     if ps_sum.get("low_frame_rate"):
-        st.warning("Low frame rate (under 15 fps). Brief movements such as blinks may be missed or mis-measured, "
+        st.warning("Low frame rate (under 5 fps). Brief movements such as blinks may be missed or mis-measured, "
                    "and every observation is shown as a low-confidence candidate. Improve lighting and re-record.")
 else:
     share = summary.get("status_share_pct", {})
@@ -100,8 +125,8 @@ else:
     c[3].metric("ok frames", f"{share.get('ok', 0)}%")
     c[4].metric("low confidence", f"{share.get('low_confidence', 0)}%")
     c[5].metric("not observable", f"{share.get('not_observable', 0)}%")
-    if len(frames) / max(dur, 1e-9) < 15:
-        st.warning("Low frame rate (under 15 fps). Improve lighting and re-record.")
+    if len(frames) / max(dur, 1e-9) < 5:
+        st.warning("Low frame rate (under 5 fps). Improve lighting and re-record.")
 
 mv = ps_sum.get("movements", {}) if ps_sum else {}
 if mv:
@@ -226,18 +251,28 @@ if gaze is not None and len(gaze):
                "Unavailable means gaze could not be read (eyes closed or very narrow, face turned, poor tracking, "
                "or the centre-setting period), not that the person looked away. The centre is set from a steady look "
                "at the camera lens at the start. Trained on adult data, not tested on children.")
-    with st.expander("Gaze intervals"):
+    with st.expander("Gaze intervals (click a row to see its frames)", expanded=True):
         gt = gaze.copy()
         gt["start"], gt["end"] = gt["start_ms"].map(fmt_ms), gt["end_ms"].map(fmt_ms)
-        st.dataframe(gt[["start", "end", "duration_s", "direction", "confidence", "reason"]], hide_index=True)
+        sel = st.dataframe(gt[["start", "end", "duration_s", "direction", "confidence", "reason"]], hide_index=True,
+                           on_select="rerun", selection_mode="single-row", key="gaze_tbl")
+        if sel.selection.rows:
+            g = gaze.iloc[sel.selection.rows[0]]
+            interval_frames(float(g["start_ms"]), float(g["end_ms"]))
+        else:
+            st.caption("Click a row to see the video frames of that interval.")
 
 # ---------- unavailable intervals ----------
 if unav is not None:
-    st.subheader(f"Unavailable or low-confidence intervals ({len(unav)})")
+    st.subheader(f"Face tracking: unavailable or low-confidence intervals ({len(unav)})")
     if len(unav):
-        st.dataframe(unav[["interval_id", "start_time", "end_time", "duration", "tracking_status", "reason", "detail"]],
-                     hide_index=True)
-        st.caption("These intervals are not 'no movement': nothing could be measured reliably here.")
+        sel = st.dataframe(unav[["interval_id", "start_time", "end_time", "duration", "tracking_status", "reason", "detail"]],
+                           hide_index=True, on_select="rerun", selection_mode="single-row", key="unav_tbl")
+        st.caption("These intervals are not 'no movement': nothing could be measured reliably here. "
+                   "Click a row to see the video frames of that interval.")
+        if sel.selection.rows:
+            u = unav.iloc[sel.selection.rows[0]]
+            interval_frames(to_ms(u["start_time"]), to_ms(u["end_time"]))
     else:
         st.info("The whole session was tracked reliably.")
 
@@ -246,7 +281,13 @@ st.subheader(f"Observations ({len(ev)})")
 if len(ev):
     show = ["event_id", "facial_region", "movement_description", "start_time", "end_time", "duration", "magnitude",
             "confidence", "tracking_status", "therapist_status (separate file)", "note"]
-    st.dataframe(ev[[x for x in show if x in ev]], hide_index=True)
+    sel = st.dataframe(ev[[x for x in show if x in ev]], hide_index=True,
+                       on_select="rerun", selection_mode="single-row", key="obs_tbl")
+    if sel.selection.rows:
+        o = ev.iloc[sel.selection.rows[0]]
+        interval_frames(float(o["start_ms"]), float(o["end_ms"]))
+    else:
+        st.caption("Click a row to see the video frames of that observation.")
     st.download_button("Download events.csv", events.to_csv(index=False), file_name=f"{name}_events.csv")
     if obs is not None:
         st.download_button("Download PS observations", obs.to_csv(index=False), file_name=f"{name}_ps_observations.csv")

@@ -29,12 +29,30 @@ COLS = ["frame", "t_ms", "proc_ms", "face", "status", "reasons", "reliability_sc
 # plain-language reasons shown in the live view (tracking conditions only, nothing about the person)
 REASON_TEXT = {
     "no_face": "face not detected", "face_cut_off": "face leaves the frame", "head_turned": "head turned",
-    "head_up_down": "head up or down", "head_tilted": "head tilted", "dark": "low light", "blurry": "blurry",
+    "head_up_down": "head up or down", "head_turned_image_left": "head turned (image left)",
+    "head_turned_image_right": "head turned (image right)", "head_down": "head down", "head_up": "head up", "head_tilted": "head tilted", "dark": "low light", "blurry": "blurry",
         "face_too_small": "face too small", "model_score_low": "landmarks may be inaccurate",
     "occluded": "face covered by a hand"}
-LIVE_LOW_FPS = 15   # live view shows a low frame rate note below this
+LIVE_LOW_FPS = 5    # live view shows a low frame rate note below this
+TAG_TURN_DEG = 20     # a frame that is not reliable and has the head turned at least this far sideways is tagged "head turned"
+TAG_PITCH_DEG = 15    # same for head down / head up (nodding), so these are not reported as "blurry"
 LOST_NOTE_MS = 2000  # in click mode, ask for a new click after the face has been missing this long
 WINDOW = "observe (q = stop, l = landmark overlay, click = choose face)"
+
+
+def head_tag(row, pts):
+    """Head-direction reason for a frame that is not reliable, or None. The side is the side of the video image."""
+    yw, pt = row.get("yaw"), row.get("pitch")
+    if yw is None or pt is None:
+        return None
+    if abs(yw) >= TAG_TURN_DEG and abs(yw) >= abs(pt):
+        nose_dx = pts[1][0] - (pts[33][0] + pts[263][0]) / 2      # nose tip against the middle of the eyes
+        return "head_turned_image_right" if nose_dx > 0 else "head_turned_image_left"
+    if pt >= TAG_PITCH_DEG:
+        return "head_down"
+    if pt <= -TAG_PITCH_DEG:
+        return "head_up"
+    return None
 
 
 def tracking_indicator(row):
@@ -147,8 +165,17 @@ def main():
                 score = float(model.predict_proba(np.array([[f[k] for k in FEATURES]], float))[0])
                 row["reliability_score"] = round(score, 3)
                 low = score < ok_thr
-                row["status"] = "low_confidence" if (low or row["status"] == "low_confidence") else "ok"
-                row["reasons"] = "|".join([r for r in (row["reasons"], "model_score_low" if low else "") if r])
+                rs = [r for r in row["reasons"].split("|") if r]
+                if not low and rs == ["blurry"]:      # the trained model trusts the landmarks, so soft focus alone does not make the frame unusable
+                    rs, row["status"] = [], "ok"
+                else:
+                    row["status"] = "low_confidence" if (low or row["status"] == "low_confidence") else "ok"
+                if low and "model_score_low" not in rs:
+                    rs.append("model_score_low")
+                tag = head_tag(row, pts) if row["status"] != "ok" else None
+                if tag:       # the head position explains the frame, so it replaces the vaguer labels
+                    rs = [r for r in rs if r not in ("blurry", "model_score_low", "head_turned", "head_up_down")] + [tag]
+                row["reasons"] = "|".join(rs)
             if gz is not None:
                 if n % max(a.gaze_every, 1) == 0:
                     gz_last = gz.update(frame, pts, row)
@@ -212,7 +239,7 @@ def main():
         meta["gaze"] = gz.meta()
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     sm = summarize(df, ev, meta)
-    LOW_FPS = 15  # below this, short events are weak evidence (unvalidated default)
+    LOW_FPS = 5  # below this, short events are weak evidence (unvalidated default)
     if meta["effective_fps"] is not None and meta["effective_fps"] < LOW_FPS:
         sm["notes"].append(f"Low effective frame rate ({meta['effective_fps']} fps, often caused by low light); short events are less reliable.")
     print(f"effective fps: {meta['effective_fps']}")

@@ -11,13 +11,17 @@ import numpy as np
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
-LOW_FPS = 15                 # below this effective frame rate every observation is shown as Low confidence
+LOW_FPS = 5                  # below this effective frame rate every observation is shown as Low confidence
 HIGH, MEDIUM = 0.80, 0.60    # confidence bands (unvalidated defaults)
 TURN_DEG = 30                # a lost face whose last tracked head angle exceeded this is reported as turned away
 STALL_MS = 500               # a longer gap between frames is reported as tracking failed (no frames received)
 UNAVAILABLE_ORDER = [
     ("occluded", {"occluded"}),
     ("face not detected", {"no_face", "face_cut_off"}),
+    ("not observable (head turned, image left)", {"head_turned_image_left"}),
+    ("not observable (head turned, image right)", {"head_turned_image_right"}),
+    ("not observable (head down)", {"head_down"}),
+    ("not observable (head up)", {"head_up"}),
     ("not observable (face turned away)", {"head_turned", "head_up_down"}),
     ("low confidence", {"dark", "blurry", "face_too_small", "model_score_low"}),
 ]
@@ -179,7 +183,11 @@ def export_session(folder, session_id):
     for i, j, cat in runs:
         raw = Counter(reasons.iloc[i:j + 1]).most_common(1)[0][0]
         if cat == "face not detected" and i > 0 and (abs(yaw[i - 1]) > TURN_DEG or abs(pitch[i - 1]) > TURN_DEG):
-            cat = "not observable (face turned away)"
+            ly, lp = np.nan_to_num(yaw[i - 1]), np.nan_to_num(pitch[i - 1])
+            if abs(lp) >= abs(ly):                # the last tracked pose says which way the head went (down = positive pitch)
+                cat = "not observable (head down)" if lp > 0 else "not observable (head up)"
+            else:                                 # negative yaw = image left, positive = image right (same sides as the live view)
+                cat = "not observable (head turned, image right)" if ly > 0 else "not observable (head turned, image left)"
             raw = f"{raw} (last tracked head angle beyond {TURN_DEG} deg)"
         recs.append((t[i], t[j] + dt[j], cat, raw))
     for i in np.flatnonzero(stall):
