@@ -2,7 +2,7 @@
 
 A local, offline tool that tracks facial landmarks from a live laptop camera or a saved video and writes **neutral, timestamped observations of facial movement, each with a confidence value**, plus a session summary, a timeline and video evidence for therapist review.
 
-**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 21 December 2026
+**Developer:** Sri Sai Jayanth Tamtam | **Progress updated:** 26 December 2026
 
 **Current milestone:** Every item in the PS3 acceptance table is implemented and was checked on development recordings.
 
@@ -45,7 +45,7 @@ Active runs separated by less than 150 ms are merged.
 
 An eyelid closure whose opening stays above 20% of the session's typical open level at its deepest point carries a "partial closure" note, because a downward glance can look like this.
 
-**Confidence** is the mean reliability-model score over the observation, shown as High (0.80 or more), Medium (0.60 to 0.79) or Low (below 0.60). When the effective frame rate is below 15 fps every observation is shown as Low. Low-confidence items are named "candidate event: ..." and flagged for review, not shown as facts.
+**Confidence** is the mean reliability-model score over the observation, shown as High (0.80 or more), Medium (0.60 to 0.79) or Low (below 0.60). When the effective frame rate is below 5 fps every observation is shown as Low. Low-confidence items are named "candidate event: ..." and flagged for review, not shown as facts.
 
 **Tracking status rules** (placeholder thresholds):
 
@@ -54,8 +54,10 @@ An eyelid closure whose opening stays above 20% of the session's typical open le
 | Face not detected | No landmarks returned |
 | Face turned away | Face lost after the last head angle exceeded 30 degrees, or head yaw above 45 or pitch above 35 degrees |
 | Occluded | At least 50% of one hand's 21 points inside the face box (MediaPipe Hand Landmarker); the last face box is used for up to 2 s if the face is lost |
-| Low confidence | Brightness below 50, sharpness below 20, face too small (eye distance below 40 px), head roll above 30 degrees, or model score below the cut-off |
+| Low confidence | Brightness below 50, sharpness below 20 (only when the model score is also below the cut-off), face too small (eye distance below 40 px), head roll above 30 degrees, or model score below the cut-off |
 | Tracking failed | Gap between frames above 500 ms: "tracking failed (no frames received)" |
+
+When a frame is not reliable and the head is turned 20 degrees or more sideways, or tilted 15 degrees or more up or down, it is labelled by the head position ("head turned, image left", "head turned, image right", "head down", "head up") instead of "blurry" or "landmarks may be inaccurate". Image left and right are sides of the video picture. Intervals with these labels are reported as not observable.
 
 ## Development results
 
